@@ -46,6 +46,16 @@ MethodInfo remove = typeof(DhcpServer).GetMethod("RemoveDnsEntries", NonPublic, 
     ("plain.example.net",       "192.0.2.54", "example.net"),         // plain host
 };
 
+// Records that really belong to a zone (apex + its own subdomains, incl. parent-side
+// delegation nodes). GetRecords() is not used for this: its zone filtering differs
+// between releases (e.g. v15.6.1 returns child zone records for a parent zone name).
+bool ZoneHasA(string zone, string fqdn, IPAddress ip)
+{
+    var records = new System.Collections.Generic.List<DnsResourceRecord>();
+    dns.AuthZoneManager.ListAllZoneRecords(zone, new[] { DnsResourceRecordType.A }, records);
+    return records.Exists(r => r.Name.Equals(fqdn, StringComparison.OrdinalIgnoreCase) && (r.RDATA as DnsARecordData).Address.Equals(ip));
+}
+
 int failures = 0;
 void Check(bool ok, string message)
 {
@@ -62,16 +72,15 @@ foreach (var c in cases)
     Console.WriteLine($"{c.Fqdn} (expected zone {c.Zone})");
     add.Invoke(dhcp, new object[] { scope, c.Fqdn, ip, true });
 
-    var a = dns.AuthZoneManager.GetRecords(c.Zone, c.Fqdn, DnsResourceRecordType.A);
-    Check(a.Count == 1 && (a[0].RDATA as DnsARecordData).Address.Equals(ip), $"A record in {c.Zone}");
+    Check(ZoneHasA(c.Zone, c.Fqdn, ip), $"A record in {c.Zone}");
 
     if (c.Zone != "example.net")
-        Check(dns.AuthZoneManager.GetRecords("example.net", c.Fqdn, DnsResourceRecordType.A).Count == 0, "no A record leaked into parent example.net");
+        Check(!ZoneHasA("example.net", c.Fqdn, ip), "no A record leaked into parent example.net");
 
     Check(dns.AuthZoneManager.GetRecords("2.0.192.in-addr.arpa", reverse, DnsResourceRecordType.PTR).Count == 1, "PTR record");
 
     remove.Invoke(dhcp, new object[] { scope, c.Fqdn, ip });
-    Check(dns.AuthZoneManager.GetRecords(c.Zone, c.Fqdn, DnsResourceRecordType.A).Count == 0, "A record removed");
+    Check(!ZoneHasA(c.Zone, c.Fqdn, ip) && !ZoneHasA("example.net", c.Fqdn, ip), "A record removed");
 }
 
 Console.WriteLine(failures == 0 ? "RESULT: PASS" : $"RESULT: FAIL ({failures})");
