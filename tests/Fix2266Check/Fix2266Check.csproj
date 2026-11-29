@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Behavioral check for https://github.com/TechnitiumSoftware/DnsServer/issues/2266
+    Exit code 0 = DHCP DNS updates land in the correct (child) zone, 1 = bug present.
+    Expects DnsServer and TechnitiumLibrary to be built under $(DnsServerDir) / $(LibraryDir).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <DnsServerDir Condition="'$(DnsServerDir)' == ''">$(MSBuildThisFileDirectory)../../../DnsServer</DnsServerDir>
+    <LibraryDir Condition="'$(LibraryDir)' == ''">$(MSBuildThisFileDirectory)../../../TechnitiumLibrary</LibraryDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Reference Include="DnsServerCore"><HintPath>$(DnsServerDir)/DnsServerCore/bin/Release/DnsServerCore.dll</HintPath></Reference>
+    <Reference Include="TechnitiumLibrary"><HintPath>$(LibraryDir)/bin/TechnitiumLibrary.dll</HintPath></Reference>
+    <Reference Include="TechnitiumLibrary.Net"><HintPath>$(LibraryDir)/bin/TechnitiumLibrary.Net.dll</HintPath></Reference>
+    <Reference Include="TechnitiumLibrary.IO"><HintPath>$(LibraryDir)/bin/TechnitiumLibrary.IO.dll</HintPath></Reference>
+    <Reference Include="TechnitiumLibrary.ByteTree"><HintPath>$(LibraryDir)/bin/TechnitiumLibrary.ByteTree.dll</HintPath></Reference>
+  </ItemGroup>
+  <Target Name="CopyDnsServerDeps" AfterTargets="Build">
+    <ItemGroup><DnsServerDeps Include="$(DnsServerDir)/DnsServerCore/bin/Release/*.dll" /></ItemGroup>
+    <Copy SourceFiles="@(DnsServerDeps)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="false" />
+  </Target>
+</Project>

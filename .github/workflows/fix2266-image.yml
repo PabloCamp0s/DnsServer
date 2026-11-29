@@ -1,0 +1,235 @@
+# Builds the latest official Technitium DNS Server release + the fix for
+# TechnitiumSoftware/DnsServer#2266 and publishes it to GHCR, until an official
+# release already contains the fix (detected by behavior, not by commit).
+name: Imagen oficial + fix #2266
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión oficial (p. ej. 15.6.2). Vacío = última release"
+        required: false
+      force:
+        description: "Reconstruir aunque la imagen ya exista"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+  issues: write
+
+concurrency:
+  group: fix2266-image
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: TechnitiumSoftware/DnsServer
+  LIBRARY: TechnitiumSoftware/TechnitiumLibrary
+  FIX_BRANCH: fix/dhcp-dns-update-child-zone
+  IMAGE: ghcr.io/pablocamp0s/technitium
+  GH_TOKEN: ${{ github.token }}
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  CHECK: ci/tests/Fix2266Check
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork-ci
+        uses: actions/checkout@v4
+        with:
+          path: ci
+
+      - name: Resolver versión oficial
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          latest=$(gh release view -R "$UPSTREAM" --json tagName -q .tagName)
+          tag="${INPUT_VERSION:-$latest}"
+          tag="v${tag#v}"
+          [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || { echo "::error::Versión no válida: $tag"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "is_latest=$([ "$tag" = "$latest" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "Versión: $tag (última oficial: $latest)"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: ¿Existe ya la imagen?
+        id: exists
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          if docker manifest inspect "$IMAGE:${{ steps.ver.outputs.version }}-fix2266" >/dev/null 2>&1 && [ "$FORCE" != "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "La imagen ${{ steps.ver.outputs.version }}-fix2266 ya existe: nada que hacer." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout DnsServer ${{ steps.ver.outputs.tag }}
+        if: steps.exists.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.UPSTREAM }}
+          ref: ${{ steps.ver.outputs.tag }}
+          path: DnsServer
+          fetch-depth: 0
+
+      - name: Checkout TechnitiumLibrary
+        if: steps.exists.outputs.skip != 'true'
+        run: |
+          ref="dns-server-${{ steps.ver.outputs.tag }}"
+          if ! git clone -q --depth 1 --branch "$ref" "https://github.com/$LIBRARY.git" TechnitiumLibrary; then
+            echo "::warning::No existe el tag $ref en TechnitiumLibrary; se usa su rama por defecto."
+            git clone -q --depth 1 "https://github.com/$LIBRARY.git" TechnitiumLibrary
+          fi
+
+      - name: Detectar versión de .NET
+        if: steps.exists.outputs.skip != 'true'
+        id: dotnet
+        run: |
+          tfm=$(grep -oP '<TargetFramework>net\K[0-9]+\.[0-9]+' DnsServer/DnsServerCore/DnsServerCore.csproj)
+          echo "sdk=${tfm}.x" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-dotnet@v4
+        if: steps.exists.outputs.skip != 'true'
+        with:
+          dotnet-version: ${{ steps.dotnet.outputs.sdk }}
+
+      - name: Compilar TechnitiumLibrary
+        if: steps.exists.outputs.skip != 'true'
+        run: |
+          for p in TechnitiumLibrary.ByteTree TechnitiumLibrary.Net TechnitiumLibrary.Security.OTP; do
+            dotnet build "TechnitiumLibrary/$p/$p.csproj" -c Release
+          done
+
+      - name: ¿Incluye ya la versión oficial el fix?
+        if: steps.exists.outputs.skip != 'true'
+        id: upstream
+        run: |
+          dotnet build DnsServer/DnsServerCore/DnsServerCore.csproj -c Release
+          if dotnet run -c Release --project "$CHECK"; then
+            echo "included=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "included=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Avisar de que la versión oficial ya incluye el fix
+        if: steps.exists.outputs.skip != 'true' && steps.upstream.outputs.included == 'true'
+        run: |
+          title="La versión oficial ${{ steps.ver.outputs.tag }} ya incluye el fix de #2266"
+          body=$(printf '%s\n' \
+            "La comprobación de comportamiento pasa con la versión oficial **${{ steps.ver.outputs.tag }}** sin aplicar ningún parche." \
+            "" \
+            "Puedes volver a la imagen oficial en \`docker-compose.yml\`:" \
+            "" \
+            "\`\`\`yaml" \
+            "image: docker.io/technitium/dns-server:${{ steps.ver.outputs.version }}" \
+            "\`\`\`" \
+            "" \
+            "Después, este workflow, la rama \`fork-ci\` y el paquete de GHCR se pueden retirar." \
+            "" \
+            "Ejecución: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          ci/.github/scripts/notify.sh "$title" "$body"
+          echo "$title" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Aplicar el fix
+        if: steps.exists.outputs.skip != 'true' && steps.upstream.outputs.included == 'false'
+        id: patch
+        working-directory: DnsServer
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git fetch -q "https://github.com/$GITHUB_REPOSITORY.git" "$FIX_BRANCH:fix"; then
+            echo "reason=No existe la rama \`$FIX_BRANCH\` en el fork." >> "$GITHUB_OUTPUT"; exit 1
+          fi
+          commits=$(git rev-list --reverse --no-merges origin/master..fix)
+          [ -n "$commits" ] || { echo "reason=La rama \`$FIX_BRANCH\` no tiene commits sobre \`master\`." >> "$GITHUB_OUTPUT"; exit 1; }
+          if ! git cherry-pick $commits; then
+            git cherry-pick --abort || true
+            echo "reason=El fix no aplica limpio sobre ${{ steps.ver.outputs.tag }} (conflicto en cherry-pick)." >> "$GITHUB_OUTPUT"; exit 1
+          fi
+          echo "sha=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+          git log --oneline -n 5
+
+      - name: Comprobar el fix
+        if: steps.exists.outputs.skip != 'true' && steps.upstream.outputs.included == 'false'
+        run: |
+          dotnet build DnsServer/DnsServerCore/DnsServerCore.csproj -c Release
+          dotnet run -c Release --project "$CHECK"
+
+      - name: Publicar DnsServerApp
+        if: steps.exists.outputs.skip != 'true' && steps.upstream.outputs.included == 'false'
+        run: dotnet publish DnsServer/DnsServerApp/DnsServerApp.csproj -c Release
+
+      - uses: docker/setup-qemu-action@v3
+        if: steps.exists.outputs.skip != 'true' && steps.upstream.outputs.included == 'false'
+      - uses: docker/setup-buildx-action@v3
+        if: steps.exists.outputs.skip != 'true' && steps.upstream.outputs.included == 'false'
+
+      - name: Etiquetas
+        if: steps.exists.outputs.skip != 'true' && steps.upstream.outputs.included == 'false'
+        id: tags
+        run: |
+          {
+            echo "list<<EOF"
+            echo "$IMAGE:${{ steps.ver.outputs.version }}-fix2266"
+            echo "$IMAGE:${{ steps.ver.outputs.version }}-fix2266-${{ steps.patch.outputs.sha }}"
+            [ "${{ steps.ver.outputs.is_latest }}" = "true" ] && echo "$IMAGE:latest-fix2266"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Construir y subir imagen
+        if: steps.exists.outputs.skip != 'true' && steps.upstream.outputs.included == 'false'
+        uses: docker/build-push-action@v6
+        with:
+          context: DnsServer
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.list }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.ver.outputs.version }}-fix2266
+            org.opencontainers.image.revision=${{ steps.patch.outputs.sha }}
+
+      - name: Avisar de la nueva imagen
+        if: steps.exists.outputs.skip != 'true' && steps.upstream.outputs.included == 'false'
+        run: |
+          title="Nueva imagen ${{ steps.ver.outputs.version }}-fix2266 disponible"
+          body=$(printf '%s\n' \
+            "La versión oficial **${{ steps.ver.outputs.tag }}** todavía no incluye el fix de #2266, así que se ha publicado una imagen con el fix aplicado:" \
+            "" \
+            "\`\`\`yaml" \
+            "image: $IMAGE:${{ steps.ver.outputs.version }}-fix2266" \
+            "\`\`\`" \
+            "" \
+            "Etiquetas publicadas:" \
+            "\`\`\`" \
+            "${{ steps.tags.outputs.list }}" \
+            "\`\`\`" \
+            "" \
+            "Ejecución: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          ci/.github/scripts/notify.sh "$title" "$body"
+          echo "$title" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Avisar del fallo
+        if: failure()
+        run: |
+          reason="${{ steps.patch.outputs.reason }}"
+          title="Fallo al generar la imagen ${{ steps.ver.outputs.version }}-fix2266"
+          body=$(printf '%s\n' \
+            "${reason:-El workflow ha fallado; revisa el log.}" \
+            "" \
+            "Probablemente haya que adaptar el fix a la nueva versión oficial." \
+            "" \
+            "Ejecución: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
+          ci/.github/scripts/notify.sh "$title" "$body"
