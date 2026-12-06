@@ -3451,6 +3451,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                     </select>
                                                 </div>
 
+                                                <div id="divQueryLogsServer" class="form-group" style="display: none;">
+                                                    <label for="optQueryLogsServer">Server</label>
+                                                    <select class="form-control" id="optQueryLogsServer">
+                                                        <option value="" selected>All Servers</option>
+                                                    </select>
+                                                </div>
+
                                                 <div class="form-group">
                                                     <label for="txtQueryLogPageNumber">Page Number</label>
                                                     <input id="txtQueryLogPageNumber" type="number" class="form-control" style="width: 120px;" value="1" />
@@ -3596,6 +3603,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                         <tr>
                                                             <th>#</th>
                                                             <th style="width: 95px;">Timestamp</th>
+                                                            <th id="thQueryLogsServer" style="display: none;">Server</th>
                                                             <th>Client IP Address</th>
                                                             <th>Protocol</th>
                                                             <th>Response Type</th>
@@ -3611,7 +3619,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                                                     </tbody>
                                                     <tfoot>
                                                         <tr>
-                                                            <td colspan="11">
+                                                            <td colspan="12">
                                                                 <div>
                                                                     <div class="pull-left" style="padding-top: 8px;">
                                                                         <b id="tableQueryLogsFooterStatus">Found: 0 logs</b>

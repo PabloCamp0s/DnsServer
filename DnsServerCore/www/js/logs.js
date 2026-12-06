@@ -382,6 +382,41 @@ function refreshQueryLogsTab(doQueryLogs) {
     });
 }
 
+function updateQueryLogsServerList(servers) {
+    var divQueryLogsServer = $("#divQueryLogsServer");
+    var optQueryLogsServer = $("#optQueryLogsServer");
+    var thQueryLogsServer = $("#thQueryLogsServer");
+
+    if (servers == null) {
+        //app does not support filtering by server
+        optQueryLogsServer.html("<option value=\"\" selected>All Servers</option>");
+        divQueryLogsServer.hide();
+        thQueryLogsServer.hide();
+        return false;
+    }
+
+    var currentServer = optQueryLogsServer.val();
+    var optServers = "<option value=\"\">All Servers</option>";
+    var found = (currentServer == null) || (currentServer == "");
+
+    for (var i = 0; i < servers.length; i++) {
+        optServers += "<option value=\"" + htmlEncode(servers[i]) + "\">" + htmlEncode(servers[i]) + "</option>";
+
+        if (servers[i] == currentServer)
+            found = true;
+    }
+
+    if (!found)
+        optServers += "<option value=\"" + htmlEncode(currentServer) + "\">" + htmlEncode(currentServer) + "</option>";
+
+    optQueryLogsServer.html(optServers);
+    optQueryLogsServer.val(currentServer == null ? "" : currentServer);
+
+    divQueryLogsServer.show();
+    thQueryLogsServer.show();
+    return true;
+}
+
 function queryLogs(pageNumber, liveUpdate) {
     if (!liveUpdate && $("#chkQueryLogsLiveUpdate").prop("checked"))
         return;
@@ -441,6 +476,7 @@ function queryLogs(pageNumber, liveUpdate) {
     var qname = $("#txtQueryLogQName").val();
     var qtype = $("#txtQueryLogQType").val();
     var qclass = $("#optQueryLogQClass").val();
+    var server = $("#optQueryLogsServer").val();
 
     var node = $("#optLogsClusterNode").val();
 
@@ -454,10 +490,11 @@ function queryLogs(pageNumber, liveUpdate) {
     HTTPRequest({
         url: "api/logs/query?name=" + encodeURIComponent(name) + "&classPath=" + encodeURIComponent(classPath) + "&pageNumber=" + pageNumber + "&entriesPerPage=" + entriesPerPage + "&descendingOrder=" + descendingOrder +
             "&start=" + encodeURIComponent(start) + "&end=" + encodeURIComponent(end) + "&clientIpAddress=" + encodeURIComponent(clientIpAddress) + "&protocol=" + protocol + "&responseType=" + responseType + "&rcode=" + rcode +
-            "&qname=" + encodeURIComponent(qname) + "&qtype=" + qtype + "&qclass=" + qclass +
+            "&qname=" + encodeURIComponent(qname) + "&qtype=" + qtype + "&qclass=" + qclass + "&server=" + encodeURIComponent(server) +
             "&node=" + encodeURIComponent(node),
         token: sessionData.token,
         success: function (responseJSON) {
+            var showServer = updateQueryLogsServerList(responseJSON.response.servers);
             var tableHtml = "";
 
             for (var i = 0; i < responseJSON.response.entries.length; i++) {
@@ -516,7 +553,9 @@ function queryLogs(pageNumber, liveUpdate) {
                 }
 
                 tableHtml += "<tr" + (trbgcolor == null ? "" : " style=\"background-color: " + trbgcolor + ";\"") + "><td>" + responseJSON.response.entries[i].rowNumber + "</td><td>" +
-                    moment(responseJSON.response.entries[i].timestamp).local().format("YYYY-MM-DD HH:mm:ss") + "</td><td style=\"word-break: break-all; min-width: 125px;\">" +
+                    moment(responseJSON.response.entries[i].timestamp).local().format("YYYY-MM-DD HH:mm:ss") + "</td>" +
+                    (showServer ? "<td style=\"word-break: break-all;\">" + htmlEncode(responseJSON.response.entries[i].server == null ? "" : responseJSON.response.entries[i].server) + "</td>" : "") +
+                    "<td style=\"word-break: break-all; min-width: 125px;\">" +
                     responseJSON.response.entries[i].clientIpAddress + "</td><td>" +
                     responseJSON.response.entries[i].protocol + "</td><td>" +
                     responseJSON.response.entries[i].responseType + (responseJSON.response.entries[i].responseRtt == null ? "" : "<div style=\"font-size: 12px;\">(" + responseJSON.response.entries[i].responseRtt.toFixed(2) + " ms)</div>") + "</td><td>" +
@@ -692,6 +731,7 @@ function exportQueryLogsCsv(objBtn) {
     var qname = $("#txtQueryLogQName").val();
     var qtype = $("#txtQueryLogQType").val();
     var qclass = $("#optQueryLogQClass").val();
+    var server = $("#optQueryLogsServer").val();
 
     var node = $("#optLogsClusterNode").val();
 
@@ -707,7 +747,7 @@ function exportQueryLogsCsv(objBtn) {
             window.open("api/logs/export?token=" + responseJSON.response.token + "&name=" + encodeURIComponent(name) + "&classPath=" + encodeURIComponent(classPath) +
                 "&start=" + encodeURIComponent(start) + "&end=" + encodeURIComponent(end) + "&clientIpAddress=" + encodeURIComponent(clientIpAddress) +
                 "&protocol=" + protocol + "&responseType=" + responseType + "&rcode=" + rcode + "&qname=" + encodeURIComponent(qname) + "&qtype=" + qtype + "&qclass=" + qclass +
-                "&node=" + encodeURIComponent(node)
+                "&server=" + encodeURIComponent(server) + "&node=" + encodeURIComponent(node)
                 , "_blank");
         },
         error: function () {
