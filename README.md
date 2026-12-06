@@ -13,8 +13,9 @@ Cada día (y bajo demanda desde *Actions → Run workflow*):
 3. Compila la versión oficial **sin tocar** y ejecuta `tests/Fix2266Check`:
    - **Pasa** → la versión oficial ya incluye el fix: abre una issue para volver a
      `technitium/dns-server`.
-   - **Falla** → aplica los commits de `fix/dhcp-dns-update-child-zone`, vuelve a
-     comprobar y publica `<versión>-fix2266`, `<versión>-fix2266-<sha>` y
+   - **Falla** → aplica los commits de `fix/dhcp-dns-update-child-zone` y de las
+     ramas de `EXTRA_BRANCHES` (hoy `feature/query-logs-server-filter`: desplegable
+     de servidor en Query Logs), vuelve a comprobar y publica `<versión>-fix2266`, `<versión>-fix2266-<sha>` y
      `latest-fix2266`, y abre una issue avisando.
 4. Si el fix no aplica o la comprobación falla, el workflow falla y abre una issue.
 

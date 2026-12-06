@@ -29,6 +29,9 @@ env:
   UPSTREAM: TechnitiumSoftware/DnsServer
   LIBRARY: TechnitiumSoftware/TechnitiumLibrary
   FIX_BRANCH: fix/dhcp-dns-update-child-zone
+  # Ramas propias que se añaden a la imagen además del fix (separadas por espacios).
+  # Solo se aplican mientras se publica la imagen -fix2266.
+  EXTRA_BRANCHES: feature/query-logs-server-filter
   IMAGE: ghcr.io/pablocamp0s/technitium
   GH_TOKEN: ${{ github.token }}
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
@@ -138,6 +141,8 @@ jobs:
             "" \
             "Después, este workflow, la rama \`fork-ci\` y el paquete de GHCR se pueden retirar." \
             "" \
+            "Ojo: la imagen oficial no trae las ramas extra (\`$EXTRA_BRANCHES\`); sin ellas, la app Query Logs (MySQL) modificada sigue funcionando pero la UI deja de mostrar el desplegable de servidor." \
+            "" \
             "Ejecución: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID")
           ci/.github/scripts/notify.sh "$title" "$body"
           echo "$title" >> "$GITHUB_STEP_SUMMARY"
@@ -158,6 +163,17 @@ jobs:
             git cherry-pick --abort || true
             echo "reason=El fix no aplica limpio sobre ${{ steps.ver.outputs.tag }} (conflicto en cherry-pick)." >> "$GITHUB_OUTPUT"; exit 1
           fi
+          for b in $EXTRA_BRANCHES; do
+            if ! git fetch -q "https://github.com/$GITHUB_REPOSITORY.git" "$b:extra"; then
+              echo "reason=No existe la rama \`$b\` en el fork." >> "$GITHUB_OUTPUT"; exit 1
+            fi
+            commits=$(git rev-list --reverse --no-merges origin/master..extra)
+            if [ -n "$commits" ] && ! git cherry-pick $commits; then
+              git cherry-pick --abort || true
+              echo "reason=La rama \`$b\` no aplica limpio sobre ${{ steps.ver.outputs.tag }} (conflicto en cherry-pick)." >> "$GITHUB_OUTPUT"; exit 1
+            fi
+            git branch -D extra
+          done
           echo "sha=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
           git log --oneline -n 5
 
