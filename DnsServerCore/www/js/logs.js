@@ -25,6 +25,15 @@ $(function () {
 
     $("#optQueryLogsAppName").on("change", reloadClassPath);
 
+    $("#logsTabListLogViewer a, #logsTabListQueryLogs a").on("shown.bs.tab", updateLogsClusterNodeDropDown);
+
+    $("#tableQueryLogsBody").on("click", "tr", function (e) {
+        if ($(e.target).closest(".dropdown").length > 0)
+            return;
+
+        showQueryLogEntry(Number($(this).attr("data-index")));
+    });
+
     $("#optQueryLogsEntriesPerPage").on("change", function () {
         localStorage.setItem("optQueryLogsEntriesPerPage", $("#optQueryLogsEntriesPerPage").val());
     });
@@ -99,6 +108,9 @@ function refreshLogsTab() {
 }
 
 function logsClusterNodeChanged() {
+    if ($("#logsTabListQueryLogs").hasClass("active"))
+        localStorage.setItem("queryLogsClusterNode", $("#optLogsClusterNode").val());
+
     if ($("#logsTabListLogViewer").hasClass("active")) {
         if ($("#divLogViewer").is(":visible"))
             refreshLogFilesList($("#txtLogViewerTitle").text());
@@ -382,39 +394,53 @@ function refreshQueryLogsTab(doQueryLogs) {
     });
 }
 
-function updateQueryLogsServerList(servers) {
-    var divQueryLogsServer = $("#divQueryLogsServer");
-    var optQueryLogsServer = $("#optQueryLogsServer");
-    var thQueryLogsServer = $("#thQueryLogsServer");
+var queryLogsEntries = [];
 
-    if (servers == null) {
-        //app does not support filtering by server
-        optQueryLogsServer.html("<option value=\"\" selected>All Servers</option>");
-        divQueryLogsServer.hide();
-        thQueryLogsServer.hide();
-        return false;
+//the cluster node drop down shows the extra "Cluster" option (logs from all servers) only on the Query Logs tab
+function updateLogsClusterNodeDropDown() {
+    var optLogsClusterNode = $("#optLogsClusterNode");
+    var selectedNode = optLogsClusterNode.val();
+
+    if ($("#logsTabListQueryLogs").hasClass("active")) {
+        if (!optLogsClusterNode.data("withCluster") || (selectedNode == null) || (selectedNode == ""))
+            selectedNode = localStorage.getItem("queryLogsClusterNode");
+
+        updateClusterNodeDropDown(optLogsClusterNode, true, selectedNode);
+        optLogsClusterNode.data("withCluster", true);
+    }
+    else {
+        if (selectedNode == "cluster")
+            selectedNode = sessionData.info.dnsServerDomain;
+
+        updateClusterNodeDropDown(optLogsClusterNode, false, selectedNode);
+        optLogsClusterNode.data("withCluster", false);
+    }
+}
+
+function showQueryLogEntry(index) {
+    var entry = queryLogsEntries[index];
+    if (entry == null)
+        return;
+
+    function row(name, value) {
+        return "<tr><th>" + name + "</th><td>" + (value == null ? "" : htmlEncode(value)) + "</td></tr>";
     }
 
-    var currentServer = optQueryLogsServer.val();
-    var optServers = "<option value=\"\">All Servers</option>";
-    var found = (currentServer == null) || (currentServer == "");
+    var html = row("#", entry.rowNumber) +
+        row("Timestamp", moment(entry.timestamp).local().format("YYYY-MM-DD HH:mm:ss")) +
+        (entry.server == null ? "" : row("Server", entry.server)) +
+        row("Client IP Address", entry.clientIpAddress) +
+        row("Protocol", entry.protocol) +
+        row("Response Type", entry.responseType) +
+        row("Response RTT", entry.responseRtt == null ? null : entry.responseRtt.toFixed(2) + " ms") +
+        row("RCODE", entry.rcode) +
+        row("Domain", entry.qname == "" ? "." : entry.qname) +
+        row("Type", entry.qtype) +
+        row("Class", entry.qclass) +
+        "<tr><th>Answer</th><td style=\"white-space: pre-wrap;\">" + (entry.answer == null ? "" : htmlEncode(entry.answer.replace(/, /g, "\n"))) + "</td></tr>";
 
-    for (var i = 0; i < servers.length; i++) {
-        optServers += "<option value=\"" + htmlEncode(servers[i]) + "\">" + htmlEncode(servers[i]) + "</option>";
-
-        if (servers[i] == currentServer)
-            found = true;
-    }
-
-    if (!found)
-        optServers += "<option value=\"" + htmlEncode(currentServer) + "\">" + htmlEncode(currentServer) + "</option>";
-
-    optQueryLogsServer.html(optServers);
-    optQueryLogsServer.val(currentServer == null ? "" : currentServer);
-
-    divQueryLogsServer.show();
-    thQueryLogsServer.show();
-    return true;
+    $("#tbodyQueryLogEntry").html(html);
+    $("#modalQueryLogEntry").modal("show");
 }
 
 function queryLogs(pageNumber, liveUpdate) {
@@ -476,9 +502,9 @@ function queryLogs(pageNumber, liveUpdate) {
     var qname = $("#txtQueryLogQName").val();
     var qtype = $("#txtQueryLogQType").val();
     var qclass = $("#optQueryLogQClass").val();
-    var server = $("#optQueryLogsServer").val();
 
     var node = $("#optLogsClusterNode").val();
+    var showServer = (node == "cluster");
 
     if (!liveUpdate) {
         divQueryLogsTable.hide();
@@ -490,12 +516,17 @@ function queryLogs(pageNumber, liveUpdate) {
     HTTPRequest({
         url: "api/logs/query?name=" + encodeURIComponent(name) + "&classPath=" + encodeURIComponent(classPath) + "&pageNumber=" + pageNumber + "&entriesPerPage=" + entriesPerPage + "&descendingOrder=" + descendingOrder +
             "&start=" + encodeURIComponent(start) + "&end=" + encodeURIComponent(end) + "&clientIpAddress=" + encodeURIComponent(clientIpAddress) + "&protocol=" + protocol + "&responseType=" + responseType + "&rcode=" + rcode +
-            "&qname=" + encodeURIComponent(qname) + "&qtype=" + qtype + "&qclass=" + qclass + "&server=" + encodeURIComponent(server) +
+            "&qname=" + encodeURIComponent(qname) + "&qtype=" + qtype + "&qclass=" + qclass +
             "&node=" + encodeURIComponent(node),
         token: sessionData.token,
         success: function (responseJSON) {
-            var showServer = updateQueryLogsServerList(responseJSON.response.servers);
             var tableHtml = "";
+            queryLogsEntries = responseJSON.response.entries;
+
+            if (showServer)
+                $("#thQueryLogsServer").show();
+            else
+                $("#thQueryLogsServer").hide();
 
             for (var i = 0; i < responseJSON.response.entries.length; i++) {
                 var trbgcolor;
@@ -552,21 +583,21 @@ function queryLogs(pageNumber, liveUpdate) {
                         break;
                 }
 
-                tableHtml += "<tr" + (trbgcolor == null ? "" : " style=\"background-color: " + trbgcolor + ";\"") + "><td>" + responseJSON.response.entries[i].rowNumber + "</td><td>" +
-                    moment(responseJSON.response.entries[i].timestamp).local().format("YYYY-MM-DD HH:mm:ss") + "</td>" +
-                    (showServer ? "<td style=\"word-break: break-all;\">" + htmlEncode(responseJSON.response.entries[i].server == null ? "" : responseJSON.response.entries[i].server) + "</td>" : "") +
-                    "<td style=\"word-break: break-all; min-width: 125px;\">" +
-                    responseJSON.response.entries[i].clientIpAddress + "</td><td>" +
-                    responseJSON.response.entries[i].protocol + "</td><td>" +
-                    responseJSON.response.entries[i].responseType + (responseJSON.response.entries[i].responseRtt == null ? "" : "<div style=\"font-size: 12px;\">(" + responseJSON.response.entries[i].responseRtt.toFixed(2) + " ms)</div>") + "</td><td>" +
-                    responseJSON.response.entries[i].rcode + "</td><td style=\"word-break: break-all;\">" +
-                    htmlEncode(responseJSON.response.entries[i].qname == "" ? "." : responseJSON.response.entries[i].qname) + "</td><td>" +
-                    (responseJSON.response.entries[i].qtype == null ? "" : responseJSON.response.entries[i].qtype) + "</td><td>" +
-                    (responseJSON.response.entries[i].qclass == null ? "" : responseJSON.response.entries[i].qclass) + "</td><td style=\"word-break: break-all;\">" +
-                    htmlEncode(responseJSON.response.entries[i].answer) +
-                    "</td><td align=\"right\"><div class=\"dropdown\"><a href=\"#\" id=\"btnQueryLogsRowOption" + i + "\" class=\"dropdown-toggle\" data-toggle=\"dropdown\" aria-haspopup=\"true\" aria-expanded=\"true\"><span class=\"glyphicon glyphicon-option-vertical\" aria-hidden=\"true\"></span></a><ul class=\"dropdown-menu dropdown-menu-right\">";
+                var entryServer = responseJSON.response.entries[i].server == null ? "" : responseJSON.response.entries[i].server;
+                var entryAnswer = responseJSON.response.entries[i].answer == null ? "" : responseJSON.response.entries[i].answer;
 
-                tableHtml += "<li><a href=\"#\" data-id=\"" + i + "\" data-domain=\"" + htmlEncode(responseJSON.response.entries[i].qname) + "\" onclick=\"queryDnsServer($(this).attr('data-domain'), '" + responseJSON.response.entries[i].qtype + "', '" + node + "'); return false;\">Query DNS Server</a></li>";
+                tableHtml += "<tr data-index=\"" + i + "\"" + (trbgcolor == null ? "" : " style=\"background-color: " + trbgcolor + ";\"") + "><td class=\"hidden-xs\">" + responseJSON.response.entries[i].rowNumber + "</td><td>" +
+                    moment(responseJSON.response.entries[i].timestamp).local().format("YYYY-MM-DD HH:mm:ss") + "</td>" +
+                    (showServer ? "<td style=\"word-break: break-all;\">" + htmlEncode(entryServer.split(".")[0]) + "</td>" : "") +
+                    "<td style=\"word-break: break-all;\">" +
+                    responseJSON.response.entries[i].clientIpAddress + "</td><td style=\"word-break: break-all;\">" +
+                    htmlEncode(responseJSON.response.entries[i].qname == "" ? "." : responseJSON.response.entries[i].qname) + "</td><td class=\"hidden-xs\">" +
+                    (responseJSON.response.entries[i].qtype == null ? "" : responseJSON.response.entries[i].qtype) + "</td><td>" +
+                    responseJSON.response.entries[i].responseType + "<div style=\"font-size: 12px;\">" + responseJSON.response.entries[i].rcode + (responseJSON.response.entries[i].responseRtt == null ? "" : " (" + responseJSON.response.entries[i].responseRtt.toFixed(2) + " ms)") + "</div></td><td class=\"hidden-xs\"><div class=\"query-logs-answer\" title=\"" + htmlEncode(entryAnswer) + "\">" +
+                    htmlEncode(entryAnswer) +
+                    "</div></td><td align=\"right\"><div class=\"dropdown\"><a href=\"#\" id=\"btnQueryLogsRowOption" + i + "\" class=\"dropdown-toggle\" data-toggle=\"dropdown\" aria-haspopup=\"true\" aria-expanded=\"true\"><span class=\"glyphicon glyphicon-option-vertical\" aria-hidden=\"true\"></span></a><ul class=\"dropdown-menu dropdown-menu-right\">";
+
+                tableHtml += "<li><a href=\"#\" data-id=\"" + i + "\" data-domain=\"" + htmlEncode(responseJSON.response.entries[i].qname) + "\" onclick=\"queryDnsServer($(this).attr('data-domain'), '" + responseJSON.response.entries[i].qtype + "', '" + htmlEncode(showServer ? entryServer : node) + "'); return false;\">Query DNS Server</a></li>";
 
                 switch (responseJSON.response.entries[i].responseType.toLowerCase()) {
                     case "blocked":
@@ -675,9 +706,6 @@ function showQueryLogs(domain, clientIp, node, rcode, responseType) {
     if (clientIp != null)
         $("#txtQueryLogClientIpAddress").val(clientIp);
 
-    if ((node != null) && (node != "cluster"))
-        $("#optLogsClusterNode").val(node);
-
     if (rcode != null)
         $("#optQueryLogsResponseCode").val(rcode);
 
@@ -695,6 +723,11 @@ function showQueryLogs(domain, clientIp, node, rcode, responseType) {
 
     $("#logsTabListQueryLogs").addClass("active");
     $("#logsTabPaneQueryLogs").addClass("active");
+
+    updateLogsClusterNodeDropDown();
+
+    if (node != null)
+        $("#optLogsClusterNode").val(node);
 
     $("#modalTopStats").modal("hide");
 
@@ -731,7 +764,6 @@ function exportQueryLogsCsv(objBtn) {
     var qname = $("#txtQueryLogQName").val();
     var qtype = $("#txtQueryLogQType").val();
     var qclass = $("#optQueryLogQClass").val();
-    var server = $("#optQueryLogsServer").val();
 
     var node = $("#optLogsClusterNode").val();
 
@@ -747,7 +779,7 @@ function exportQueryLogsCsv(objBtn) {
             window.open("api/logs/export?token=" + responseJSON.response.token + "&name=" + encodeURIComponent(name) + "&classPath=" + encodeURIComponent(classPath) +
                 "&start=" + encodeURIComponent(start) + "&end=" + encodeURIComponent(end) + "&clientIpAddress=" + encodeURIComponent(clientIpAddress) +
                 "&protocol=" + protocol + "&responseType=" + responseType + "&rcode=" + rcode + "&qname=" + encodeURIComponent(qname) + "&qtype=" + qtype + "&qclass=" + qclass +
-                "&server=" + encodeURIComponent(server) + "&node=" + encodeURIComponent(node)
+                "&node=" + encodeURIComponent(node)
                 , "_blank");
         },
         error: function () {

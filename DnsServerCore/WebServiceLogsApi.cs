@@ -24,7 +24,6 @@ using Microsoft.AspNetCore.Http;
 using System;
 using System.Globalization;
 using System.IO;
-using System.Collections.Generic;
 using System.Net;
 using System.Reflection;
 using System.Text;
@@ -57,24 +56,23 @@ namespace DnsServerCore
 
             #region private
 
-            //Query logs apps that store logs from several servers in a shared database can optionally expose:
+            //Query logs apps that store logs from several servers in a shared database (e.g. all cluster nodes logging to the
+            //same or to replicated databases) can optionally expose:
             //  Task<DnsLogPage> QueryLogsAsync(<IDnsQueryLogs.QueryLogsAsync parameters>, string server) - null or empty server returns logs from all servers
-            //  Task<IReadOnlyList<string>> GetQueryLogServersAsync()
-            //and return entries with a "string Server" property. They are discovered by signature so that such apps keep
-            //working with DNS server versions that do not know about them.
+            //and return entries with a "string Server" property. It is used for the Cluster view (node=cluster) and the
+            //"server" parameter. It is discovered by signature so that such apps keep working with DNS server versions
+            //that do not know about it.
             sealed class QueryLogsServerFilter
             {
                 static readonly Type[] _queryLogsParameterTypes = [typeof(long), typeof(int), typeof(bool), typeof(DateTime?), typeof(DateTime?), typeof(IPAddress), typeof(DnsTransportProtocol?), typeof(DnsServerResponseType?), typeof(DnsResponseCode?), typeof(string), typeof(DnsResourceRecordType?), typeof(DnsClass?), typeof(string)];
 
                 readonly IDnsQueryLogs _queryLogs;
                 readonly MethodInfo _queryLogsMethod;
-                readonly MethodInfo _getServersMethod;
 
-                private QueryLogsServerFilter(IDnsQueryLogs queryLogs, MethodInfo queryLogsMethod, MethodInfo getServersMethod)
+                private QueryLogsServerFilter(IDnsQueryLogs queryLogs, MethodInfo queryLogsMethod)
                 {
                     _queryLogs = queryLogs;
                     _queryLogsMethod = queryLogsMethod;
-                    _getServersMethod = getServersMethod;
                 }
 
                 public static QueryLogsServerFilter TryCreate(IDnsQueryLogs queryLogs)
@@ -85,11 +83,7 @@ namespace DnsServerCore
                     if ((queryLogsMethod is null) || (queryLogsMethod.ReturnType != typeof(Task<DnsLogPage>)))
                         return null;
 
-                    MethodInfo getServersMethod = type.GetMethod("GetQueryLogServersAsync", BindingFlags.Public | BindingFlags.Instance, Type.EmptyTypes);
-                    if ((getServersMethod is null) || (getServersMethod.ReturnType != typeof(Task<IReadOnlyList<string>>)))
-                        return null;
-
-                    return new QueryLogsServerFilter(queryLogs, queryLogsMethod, getServersMethod);
+                    return new QueryLogsServerFilter(queryLogs, queryLogsMethod);
                 }
 
                 public Task<DnsLogPage> QueryLogsAsync(long pageNumber, int entriesPerPage, bool descendingOrder, DateTime? start, DateTime? end, IPAddress clientIpAddress, DnsTransportProtocol? protocol, DnsServerResponseType? responseType, DnsResponseCode? rcode, string qname, DnsResourceRecordType? qtype, DnsClass? qclass, string server)
@@ -97,15 +91,33 @@ namespace DnsServerCore
                     return (Task<DnsLogPage>)_queryLogsMethod.Invoke(_queryLogs, [pageNumber, entriesPerPage, descendingOrder, start, end, clientIpAddress, protocol, responseType, rcode, qname, qtype, qclass, server]);
                 }
 
-                public Task<IReadOnlyList<string>> GetServersAsync()
-                {
-                    return (Task<IReadOnlyList<string>>)_getServersMethod.Invoke(_queryLogs, null);
-                }
-
                 public static string GetServer(DnsLogEntry entry)
                 {
                     return entry.GetType().GetProperty("Server", BindingFlags.Public | BindingFlags.Instance)?.GetValue(entry) as string;
                 }
+            }
+
+            //returns the server filter requested: null = local server only (IDnsQueryLogs behavior), empty = all servers
+            private string GetRequestedServer(HttpRequest request)
+            {
+                string server = request.QueryOrForm("server");
+
+                if ((server is null) && _dnsWebService._clusterManager.ClusterInitialized && "cluster".Equals(request.QueryOrForm("node"), StringComparison.OrdinalIgnoreCase))
+                    server = ""; //cluster view: logs from all servers
+
+                return server;
+            }
+
+            private static QueryLogsServerFilter GetServerFilter(IDnsQueryLogs queryLogs, string server, string name)
+            {
+                if (server is null)
+                    return null;
+
+                QueryLogsServerFilter serverFilter = QueryLogsServerFilter.TryCreate(queryLogs);
+                if (serverFilter is null)
+                    throw new DnsWebServiceException("The DNS app '" + name + "' does not support querying logs from other servers (Cluster view). Please select a cluster node instead.");
+
+                return serverFilter;
             }
 
             #endregion
@@ -260,39 +272,18 @@ namespace DnsServerCore
                 if (!string.IsNullOrEmpty(strQclass))
                     qclass = Enum.Parse<DnsClass>(strQclass, true);
 
-                //server filter: only when the app supports it and the request has the "server" parameter (empty = all servers)
-                string server = request.QueryOrForm("server");
-                QueryLogsServerFilter serverFilter = QueryLogsServerFilter.TryCreate(queryLogs);
+                //server filter: "server" parameter (empty = all servers) or Cluster view; only for apps that support it
+                string server = GetRequestedServer(request);
+                QueryLogsServerFilter serverFilter = GetServerFilter(queryLogs, server, name);
 
                 DnsLogPage page;
-                IReadOnlyList<string> servers = null;
 
                 if (serverFilter is null)
-                {
                     page = await queryLogs.QueryLogsAsync(pageNumber, entriesPerPage, descendingOrder, start, end, clientIpAddress, protocol, responseType, rcode, qname, qtype, qclass);
-                }
                 else
-                {
-                    if (server is null)
-                        page = await queryLogs.QueryLogsAsync(pageNumber, entriesPerPage, descendingOrder, start, end, clientIpAddress, protocol, responseType, rcode, qname, qtype, qclass);
-                    else
-                        page = await serverFilter.QueryLogsAsync(pageNumber, entriesPerPage, descendingOrder, start, end, clientIpAddress, protocol, responseType, rcode, qname, qtype, qclass, server);
-
-                    servers = await serverFilter.GetServersAsync();
-                }
+                    page = await serverFilter.QueryLogsAsync(pageNumber, entriesPerPage, descendingOrder, start, end, clientIpAddress, protocol, responseType, rcode, qname, qtype, qclass, server);
 
                 Utf8JsonWriter jsonWriter = context.GetCurrentJsonWriter();
-
-                if (servers is not null)
-                {
-                    jsonWriter.WritePropertyName("servers");
-                    jsonWriter.WriteStartArray();
-
-                    foreach (string serverName in servers)
-                        jsonWriter.WriteStringValue(serverName);
-
-                    jsonWriter.WriteEndArray();
-                }
 
                 jsonWriter.WriteNumber("pageNumber", page.PageNumber);
                 jsonWriter.WriteNumber("totalPages", page.TotalPages);
@@ -307,7 +298,7 @@ namespace DnsServerCore
 
                     jsonWriter.WriteNumber("rowNumber", entry.RowNumber);
 
-                    if (servers is not null)
+                    if (serverFilter is not null)
                     {
                         string entryServer = QueryLogsServerFilter.GetServer(entry);
                         if (entryServer is not null)
@@ -391,8 +382,8 @@ namespace DnsServerCore
                 if (!string.IsNullOrEmpty(strQclass))
                     qclass = Enum.Parse<DnsClass>(strQclass, true);
 
-                string server = request.QueryOrForm("server");
-                QueryLogsServerFilter serverFilter = server is null ? null : QueryLogsServerFilter.TryCreate(queryLogs);
+                string server = GetRequestedServer(request);
+                QueryLogsServerFilter serverFilter = GetServerFilter(queryLogs, server, name);
 
                 static async Task WriteCsvFieldAsync(StreamWriter sW, string data)
                 {

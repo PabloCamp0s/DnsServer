@@ -1020,7 +1020,7 @@ function updateAllClusterNodeDropDowns() {
     updateClusterNodeDropDown($("#optDhcpClusterNode"));
     updateClusterNodeDropDown($("#optAdminSessionsClusterNode"));
     updateClusterNodeDropDown($("#optAdminClusterNode"));
-    updateClusterNodeDropDown($("#optLogsClusterNode"));
+    updateLogsClusterNodeDropDown();
 }
 
 function updateClusterNodeDropDown(optClusterNode, addClusterNode, selectedNode) {

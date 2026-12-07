@@ -62,10 +62,6 @@ namespace QueryLogsMySql
 
         bool _isStartupInit = true;
 
-        IReadOnlyList<string>? _queryLogServers;
-        DateTime _queryLogServersExpiresOn;
-        const int QUERY_LOG_SERVERS_CACHE_SECONDS = 60;
-
         #endregion
 
         #region constructor
@@ -721,48 +717,10 @@ CREATE TABLE IF NOT EXISTS dns_logs
             return QueryLogsAsync(pageNumber, entriesPerPage, descendingOrder, start, end, clientIpAddress, protocol, responseType, rcode, qname, qtype, qclass, _dnsServer?.ServerDomain, false);
         }
 
-        //optional server filter: discovered by the DNS server web service by its signature; null or empty server returns logs from all servers sharing the database
+        //optional server filter used by the web console Cluster view: discovered by the DNS server web service by its signature; null or empty server returns logs from all servers sharing the database
         public Task<DnsLogPage> QueryLogsAsync(long pageNumber, int entriesPerPage, bool descendingOrder, DateTime? start, DateTime? end, IPAddress? clientIpAddress, DnsTransportProtocol? protocol, DnsServerResponseType? responseType, DnsResponseCode? rcode, string? qname, DnsResourceRecordType? qtype, DnsClass? qclass, string? server)
         {
             return QueryLogsAsync(pageNumber, entriesPerPage, descendingOrder, start, end, clientIpAddress, protocol, responseType, rcode, qname, qtype, qclass, string.IsNullOrEmpty(server) ? null : server, true);
-        }
-
-        //returns the list of servers that have logs in the database
-        public async Task<IReadOnlyList<string>> GetQueryLogServersAsync()
-        {
-            IReadOnlyList<string>? servers = _queryLogServers;
-            if ((servers is not null) && (DateTime.UtcNow < _queryLogServersExpiresOn))
-                return servers;
-
-            List<string> list = new List<string>();
-
-            await using (MySqlConnection connection = new MySqlConnection(_connectionString + $" Database={_databaseName};"))
-            {
-                await connection.OpenAsync();
-
-                await using (MySqlCommand command = connection.CreateCommand())
-                {
-                    command.CommandText = "SELECT DISTINCT server FROM dns_logs WHERE server IS NOT NULL ORDER BY server;";
-
-                    await using (DbDataReader reader = await command.ExecuteReaderAsync())
-                    {
-                        while (await reader.ReadAsync())
-                            list.Add(reader.GetString(0));
-                    }
-                }
-            }
-
-            string? localServer = _dnsServer?.ServerDomain;
-            if ((localServer is not null) && !list.Contains(localServer))
-            {
-                list.Add(localServer);
-                list.Sort(StringComparer.Ordinal);
-            }
-
-            _queryLogServers = list;
-            _queryLogServersExpiresOn = DateTime.UtcNow.AddSeconds(QUERY_LOG_SERVERS_CACHE_SECONDS);
-
-            return list;
         }
 
         private async Task<DnsLogPage> QueryLogsAsync(long pageNumber, int entriesPerPage, bool descendingOrder, DateTime? start, DateTime? end, IPAddress? clientIpAddress, DnsTransportProtocol? protocol, DnsServerResponseType? responseType, DnsResponseCode? rcode, string? qname, DnsResourceRecordType? qtype, DnsClass? qclass, string? server, bool includeServer)

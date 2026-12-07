@@ -263,6 +263,26 @@ th a {
     backdrop-filter: brightness(95%);
 }
 
+.query-logs tbody tr {
+    cursor: pointer;
+}
+
+.query-logs-answer {
+    max-width: 300px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.query-log-entry th {
+    width: 140px;
+    white-space: nowrap;
+}
+
+.query-log-entry td {
+    word-break: break-all;
+}
+
 .stats-panel {
     height: 80px;
     padding: 6px 0 6px 0;
