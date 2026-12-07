@@ -395,6 +395,7 @@ function refreshQueryLogsTab(doQueryLogs) {
 }
 
 var queryLogsEntries = [];
+var queryLogsServer = null; //server queried when the entries do not carry one (single node view)
 
 //the cluster node drop down shows the extra "Cluster" option (logs from all servers) only on the Query Logs tab
 function updateLogsClusterNodeDropDown() {
@@ -428,7 +429,7 @@ function showQueryLogEntry(index) {
 
     var html = row("#", entry.rowNumber) +
         row("Timestamp", moment(entry.timestamp).local().format("YYYY-MM-DD HH:mm:ss")) +
-        (entry.server == null ? "" : row("Server", entry.server)) +
+        row("Server", entry.server == null ? queryLogsServer : entry.server) +
         row("Client IP Address", entry.clientIpAddress) +
         row("Protocol", entry.protocol) +
         row("Response Type", entry.responseType) +
@@ -522,6 +523,7 @@ function queryLogs(pageNumber, liveUpdate) {
         success: function (responseJSON) {
             var tableHtml = "";
             queryLogsEntries = responseJSON.response.entries;
+            queryLogsServer = ((node == null) || (node == "") || showServer) ? sessionData.info.dnsServerDomain : node;
 
             if (showServer)
                 $("#thQueryLogsServer").show();
@@ -586,14 +588,14 @@ function queryLogs(pageNumber, liveUpdate) {
                 var entryServer = responseJSON.response.entries[i].server == null ? "" : responseJSON.response.entries[i].server;
                 var entryAnswer = responseJSON.response.entries[i].answer == null ? "" : responseJSON.response.entries[i].answer;
 
-                tableHtml += "<tr data-index=\"" + i + "\"" + (trbgcolor == null ? "" : " style=\"background-color: " + trbgcolor + ";\"") + "><td class=\"hidden-xs\">" + responseJSON.response.entries[i].rowNumber + "</td><td>" +
+                tableHtml += "<tr data-index=\"" + i + "\"" + (trbgcolor == null ? "" : " style=\"background-color: " + trbgcolor + ";\"") + "><td class=\"query-logs-hidden-mobile\">" + responseJSON.response.entries[i].rowNumber + "</td><td>" +
                     moment(responseJSON.response.entries[i].timestamp).local().format("YYYY-MM-DD HH:mm:ss") + "</td>" +
                     (showServer ? "<td style=\"word-break: break-all;\">" + htmlEncode(entryServer.split(".")[0]) + "</td>" : "") +
-                    "<td style=\"word-break: break-all;\">" +
+                    "<td class=\"query-logs-client\" style=\"word-break: break-all;\">" +
                     responseJSON.response.entries[i].clientIpAddress + "</td><td style=\"word-break: break-all;\">" +
-                    htmlEncode(responseJSON.response.entries[i].qname == "" ? "." : responseJSON.response.entries[i].qname) + "</td><td class=\"hidden-xs\">" +
+                    htmlEncode(responseJSON.response.entries[i].qname == "" ? "." : responseJSON.response.entries[i].qname) + "</td><td class=\"query-logs-hidden-mobile\">" +
                     (responseJSON.response.entries[i].qtype == null ? "" : responseJSON.response.entries[i].qtype) + "</td><td>" +
-                    responseJSON.response.entries[i].responseType + "<div style=\"font-size: 12px;\">" + responseJSON.response.entries[i].rcode + (responseJSON.response.entries[i].responseRtt == null ? "" : " (" + responseJSON.response.entries[i].responseRtt.toFixed(2) + " ms)") + "</div></td><td class=\"hidden-xs\"><div class=\"query-logs-answer\" title=\"" + htmlEncode(entryAnswer) + "\">" +
+                    responseJSON.response.entries[i].responseType + "<div style=\"font-size: 12px;\">" + responseJSON.response.entries[i].rcode + (responseJSON.response.entries[i].responseRtt == null ? "" : " (" + responseJSON.response.entries[i].responseRtt.toFixed(2) + " ms)") + "</div></td><td class=\"query-logs-hidden-mobile\"><div class=\"query-logs-answer\" title=\"" + htmlEncode(entryAnswer) + "\">" +
                     htmlEncode(entryAnswer) +
                     "</div></td><td align=\"right\"><div class=\"dropdown\"><a href=\"#\" id=\"btnQueryLogsRowOption" + i + "\" class=\"dropdown-toggle\" data-toggle=\"dropdown\" aria-haspopup=\"true\" aria-expanded=\"true\"><span class=\"glyphicon glyphicon-option-vertical\" aria-hidden=\"true\"></span></a><ul class=\"dropdown-menu dropdown-menu-right\">";
 

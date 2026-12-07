@@ -267,6 +267,18 @@ th a {
     cursor: pointer;
 }
 
+/* the web UI has no viewport meta tag, so phones render it at desktop width and Bootstrap's hidden-xs never applies */
+@media (max-width: 767px), (max-device-width: 767px) {
+    .query-logs .query-logs-hidden-mobile {
+        display: none;
+    }
+
+    .query-logs .query-logs-client {
+        white-space: nowrap;
+        word-break: normal !important;
+    }
+}
+
 .query-logs-answer {
     max-width: 300px;
     overflow: hidden;
